@@ -158,7 +158,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   );
   static final RegExp _cjkPattern = RegExp(r'[\u4E00-\u9FFF]');
   static final RegExp _itemIdPattern = RegExp(
-    r'(?:itemId=|item\?id=)(?<id>\d{8,})',
+    r'(?:itemId=|item\?id=|[?&]id=)(?<id>\d{8,})',
     caseSensitive: false,
   );
   static const Map<String, String> _browserHeaders = <String, String>{
@@ -182,6 +182,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final TextEditingController _deliveryRubCtrl;
   late final TextEditingController _otherRubCtrl;
   late final TextEditingController _manualRateCtrl;
+  late final TextEditingController _manualUsdRateCtrl;
+  late final TextEditingController _cnyRateExtraCtrl;
+  late final TextEditingController _usdRateExtraCtrl;
   late final TextEditingController _goofishUrlCtrl;
 
   late final List<TextEditingController> _controllers;
@@ -191,6 +194,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _commissionEnabled = true;
   bool _shippingEnabled = false;
   bool _useLiveRate = false;
+  bool _addMarginToCnyRate = true;
+  bool _addMarginToUsdRate = true;
   bool _isFetchingRate = false;
   bool _isParsing = false;
   bool _isTranslatingDescription = false;
@@ -199,6 +204,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _tabIndex = 0;
 
   double? _liveRate;
+  double? _liveUsdRate;
   String _rateInfo = 'Ручной курс';
   String _parserStatus = 'Вставьте ссылку и нажмите "Парсить".';
   String _appVersion = '...';
@@ -206,6 +212,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   ParsedItem? _parsedItem;
   ReleaseInfo? _releaseInfo;
+  List<CustomCalcField> _customFields = CustomCalcField.defaultPreset();
 
   String _calcExpression = '';
   String _calcDisplay = '0';
@@ -225,6 +232,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _deliveryRubCtrl = TextEditingController(text: '0');
     _otherRubCtrl = TextEditingController(text: '0');
     _manualRateCtrl = TextEditingController(text: '12');
+    _manualUsdRateCtrl = TextEditingController(text: '90');
+    _cnyRateExtraCtrl = TextEditingController(text: '1');
+    _usdRateExtraCtrl = TextEditingController(text: '1');
     _goofishUrlCtrl = TextEditingController(text: '');
 
     _controllers = <TextEditingController>[
@@ -237,6 +247,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _deliveryRubCtrl,
       _otherRubCtrl,
       _manualRateCtrl,
+      _manualUsdRateCtrl,
+      _cnyRateExtraCtrl,
+      _usdRateExtraCtrl,
       _goofishUrlCtrl,
     ];
 
@@ -246,6 +259,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     _loadState();
     unawaited(_loadAppVersion());
+    unawaited(_checkUpdates(promptIfNew: true, silent: true));
   }
 
   @override
@@ -293,13 +307,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _deliveryRubCtrl.text = (data['deliveryRub'] as String?) ?? '0';
       _otherRubCtrl.text = (data['otherRub'] as String?) ?? '0';
       _manualRateCtrl.text = (data['manualRate'] as String?) ?? '12';
+      _manualUsdRateCtrl.text = (data['manualUsdRate'] as String?) ?? '90';
+      _cnyRateExtraCtrl.text = (data['cnyRateExtra'] as String?) ?? '1';
+      _usdRateExtraCtrl.text = (data['usdRateExtra'] as String?) ?? '1';
       _goofishUrlCtrl.text = (data['goofishUrl'] as String?) ?? '';
       _insuranceEnabled = (data['insuranceEnabled'] as bool?) ?? false;
       _commissionEnabled = (data['commissionEnabled'] as bool?) ?? true;
       _shippingEnabled = (data['shippingEnabled'] as bool?) ?? false;
       _useLiveRate = (data['useLiveRate'] as bool?) ?? false;
+      _addMarginToCnyRate = (data['addMarginToCnyRate'] as bool?) ?? true;
+      _addMarginToUsdRate = (data['addMarginToUsdRate'] as bool?) ?? true;
       _tabIndex = (data['tabIndex'] as int?) ?? 0;
       _liveRate = (data['liveRate'] as num?)?.toDouble();
+      _liveUsdRate = (data['liveUsdRate'] as num?)?.toDouble();
       _rateInfo = (data['rateInfo'] as String?) ?? _rateInfo;
       _parserStatus = (data['parserStatus'] as String?) ?? _parserStatus;
       _calcExpression = (data['calcExpression'] as String?) ?? '';
@@ -313,6 +333,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final parsed = data['parsedItem'];
       if (parsed is Map<String, dynamic>) {
         _parsedItem = ParsedItem.fromJson(parsed);
+      }
+      final storedFields = data['customFields'];
+      if (storedFields is List) {
+        _customFields = storedFields
+            .whereType<Map<String, dynamic>>()
+            .map(CustomCalcField.fromJson)
+            .toList();
+      }
+      if (_customFields.isEmpty) {
+        _customFields = CustomCalcField.defaultPreset();
       }
 
       setState(() {});
@@ -333,19 +363,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       'deliveryRub': _deliveryRubCtrl.text,
       'otherRub': _otherRubCtrl.text,
       'manualRate': _manualRateCtrl.text,
+      'manualUsdRate': _manualUsdRateCtrl.text,
+      'cnyRateExtra': _cnyRateExtraCtrl.text,
+      'usdRateExtra': _usdRateExtraCtrl.text,
       'goofishUrl': _goofishUrlCtrl.text,
       'insuranceEnabled': _insuranceEnabled,
       'commissionEnabled': _commissionEnabled,
       'shippingEnabled': _shippingEnabled,
       'useLiveRate': _useLiveRate,
+      'addMarginToCnyRate': _addMarginToCnyRate,
+      'addMarginToUsdRate': _addMarginToUsdRate,
       'tabIndex': _tabIndex,
       'liveRate': _liveRate,
+      'liveUsdRate': _liveUsdRate,
       'rateInfo': _rateInfo,
       'parserStatus': _parserStatus,
       'calcExpression': _calcExpression,
       'calcDisplay': _calcDisplay,
       'calcHistory': _calcHistory,
       'parsedItem': _parsedItem?.toJson(),
+      'customFields': _customFields.map((e) => e.toJson()).toList(),
     };
     unawaited(widget.prefs.setString(_prefsKey, jsonEncode(data)));
   }
@@ -386,13 +423,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return 0;
   }
 
-  Future<void> _checkUpdates() async {
+  Future<void> _checkUpdates({
+    bool promptIfNew = false,
+    bool silent = false,
+  }) async {
     if (_isCheckingUpdate) {
       return;
     }
     setState(() {
       _isCheckingUpdate = true;
-      _updateStatus = 'Проверяю latest release...';
+      if (!silent) {
+        _updateStatus = 'Проверяю latest release...';
+      }
     });
 
     try {
@@ -418,16 +460,48 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
       setState(() {
         _releaseInfo = release;
-        _updateStatus = isNewer
-            ? 'Доступно обновление: ${release.versionTag}'
-            : 'Установлена актуальная версия.';
+        if (!silent) {
+          _updateStatus = isNewer
+              ? 'Доступно обновление: ${release.versionTag}'
+              : 'Установлена актуальная версия.';
+        }
       });
+      if (isNewer && promptIfNew && mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Доступно обновление'),
+            content: Text(
+              'Найден релиз ${release.versionTag}. Открыть страницу загрузки APK?',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Позже'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  _openExternalUrl(
+                    release.apkUrl?.isNotEmpty == true
+                        ? release.apkUrl!
+                        : release.htmlUrl,
+                  );
+                },
+                child: const Text('Обновить'),
+              ),
+            ],
+          ),
+        );
+      }
     } catch (e) {
       if (!mounted) {
         return;
       }
       setState(() {
-        _updateStatus = 'Не удалось проверить обновления: $e';
+        if (!silent) {
+          _updateStatus = 'Не удалось проверить обновления: $e';
+        }
       });
     } finally {
       if (mounted) {
@@ -462,19 +536,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final valute = data['Valute'] as Map<String, dynamic>;
       final cny = valute['CNY'] as Map<String, dynamic>;
+      final usd = valute['USD'] as Map<String, dynamic>;
       final value = (cny['Value'] as num).toDouble();
       final nominal = (cny['Nominal'] as num).toDouble();
       final rate = value / nominal;
+      final usdValue = (usd['Value'] as num).toDouble();
+      final usdNominal = (usd['Nominal'] as num).toDouble();
+      final usdRate = usdValue / usdNominal;
       final date = (data['Date'] as String?) ?? '';
       setState(() {
         _liveRate = rate;
+        _liveUsdRate = usdRate;
         _rateInfo = 'ЦБ РФ: ${date.split('T').first}';
       });
       _saveState();
       if (showSnack && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Курс обновлен: ${rate.toStringAsFixed(4)} ₽'),
+            content: Text(
+              'CNY ${rate.toStringAsFixed(4)} ₽, USD ${usdRate.toStringAsFixed(4)} ₽',
+            ),
           ),
         );
       }
@@ -534,11 +615,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ? 'https://www.goofish.com/item?id=$itemId'
           : normalizedUri.toString();
 
-      final title = _extractTitle(document, rawInput);
-      final images = _extractImages(document);
-      final imageUrl = images.isEmpty ? null : images.first;
-      final price = _extractPrice(document, body);
-      final descriptionZh = _extractDescriptionZh(document, body);
+      var title = _extractTitle(document, rawInput);
+      var images = _extractImages(document, body);
+      var imageUrl = images.isEmpty ? null : images.first;
+      var price = _extractPrice(document, body);
+      var descriptionZh = _extractDescriptionZh(document, body);
+
+      if ((price == null || images.isEmpty) && itemId != null) {
+        try {
+          final canonicalUri = Uri.parse(
+            'https://www.goofish.com/item?id=$itemId',
+          );
+          final fallbackResponse = await http.get(
+            canonicalUri,
+            headers: _browserHeaders,
+          );
+          if (fallbackResponse.statusCode == 200) {
+            final fallbackBody = fallbackResponse.body;
+            final fallbackDoc = html_parser.parse(fallbackBody);
+            final fallbackPrice = _extractPrice(fallbackDoc, fallbackBody);
+            final fallbackImages = _extractImages(fallbackDoc, fallbackBody);
+            final fallbackDesc = _extractDescriptionZh(
+              fallbackDoc,
+              fallbackBody,
+            );
+            final fallbackTitle = _extractTitle(fallbackDoc, rawInput);
+
+            price = fallbackPrice ?? price;
+            if (fallbackImages.isNotEmpty) {
+              images = fallbackImages;
+              imageUrl = fallbackImages.first;
+            }
+            descriptionZh = fallbackDesc ?? descriptionZh;
+            if (fallbackTitle.trim().isNotEmpty) {
+              title = fallbackTitle;
+            }
+          }
+        } catch (_) {}
+      }
 
       final parsed = ParsedItem(
         title: title,
@@ -645,7 +759,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
       }
 
-      final itemId = _extractItemIdFromText(response.body);
+      for (final candidate in _extractGoofishLinksFromRaw(response.body)) {
+        final parsed = Uri.tryParse(candidate);
+        if (parsed != null) {
+          return parsed;
+        }
+      }
+
+      final decoded = _safeDecodePayload(response.body);
+      for (final candidate in _extractGoofishLinksFromRaw(decoded)) {
+        final parsed = Uri.tryParse(candidate);
+        if (parsed != null) {
+          return parsed;
+        }
+      }
+
+      final itemId = _extractItemIdFromText('${response.body}\n$decoded');
       if (itemId != null) {
         return Uri.parse('https://www.goofish.com/item?id=$itemId');
       }
@@ -684,7 +813,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return 'Товар GooFish';
   }
 
-  List<String> _extractImages(dom.Document document) {
+  List<String> _extractImages(dom.Document document, String body) {
     final collected = <String>[];
     final selectors = <String>[
       '.item-main-window-list-item--gXUlMEkj img',
@@ -701,27 +830,42 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           continue;
         }
         final normalized = _normalizeImageUrl(raw.trim());
-        if (!normalized.contains('img.alicdn.com') &&
-            !normalized.contains('goofish.com') &&
-            !normalized.contains('taobao')) {
-          continue;
-        }
-        collected.add(normalized);
+        _addIfMarketplaceImage(collected, normalized);
       }
     }
 
-    final deduplicated = <String>[];
-    for (final url in collected) {
-      if (!deduplicated.contains(url)) {
-        deduplicated.add(url);
+    final bodyCandidates = RegExp(
+      "(https?:\\\\?/\\\\?/img\\.alicdn\\.com/[^\\s\"'<>]+|//img\\.alicdn\\.com/[^\\s\"'<>]+)",
+      caseSensitive: false,
+    ).allMatches(body);
+    for (final match in bodyCandidates) {
+      final raw = match.group(0);
+      if (raw == null || raw.isEmpty) {
+        continue;
+      }
+      _addIfMarketplaceImage(collected, _normalizeImageUrl(raw));
+    }
+
+    final byKey = <String, String>{};
+    for (final image in collected) {
+      final key = image
+          .replaceAll(RegExp(r'_(220x10000Q90|790x10000Q90|Q90\.jpg_)'), '')
+          .replaceAll(RegExp(r'\.webp$'), '')
+          .replaceAll(RegExp(r'\.jpg$'), '');
+      final current = byKey[key];
+      if (current == null) {
+        byKey[key] = image;
+        continue;
+      }
+      if (_imageResolutionScore(image) < _imageResolutionScore(current)) {
+        byKey[key] = image;
       }
     }
 
-    deduplicated.sort((a, b) {
-      final aScore = a.contains('_790x') ? 0 : 1;
-      final bScore = b.contains('_790x') ? 0 : 1;
-      return aScore.compareTo(bScore);
-    });
+    final deduplicated = byKey.values.toList()
+      ..sort(
+        (a, b) => _imageResolutionScore(a).compareTo(_imageResolutionScore(b)),
+      );
     return deduplicated;
   }
 
@@ -890,16 +1034,68 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   String _normalizeImageUrl(String url) {
     var normalized = url.trim();
+    normalized = normalized.replaceAll(r'\/', '/');
     if (normalized.startsWith('//')) {
       normalized = 'https:$normalized';
+    } else if (normalized.startsWith('https://\\/\\/')) {
+      normalized = normalized.replaceFirst('https://\\/\\/', 'https://');
+    } else if (normalized.startsWith('http://\\/\\/')) {
+      normalized = normalized.replaceFirst('http://\\/\\/', 'http://');
     }
-    normalized = normalized.split('?').first;
-    normalized = normalized.replaceFirst(RegExp(r'_(?:\d+x\d+.*|Q\d+.*)$'), '');
-    normalized = normalized.replaceFirst(RegExp(r'\.webp$'), '');
-    if (url.startsWith('//')) {
-      return normalized;
+    normalized = normalized.replaceAll('\\u002F', '/');
+    normalized = normalized.replaceAll('\\/', '/');
+    if (normalized.contains('?')) {
+      normalized = normalized.split('?').first;
     }
-    return normalized;
+    return normalized.trim();
+  }
+
+  void _addIfMarketplaceImage(List<String> out, String normalized) {
+    if (!normalized.contains('img.alicdn.com') &&
+        !normalized.contains('goofish.com') &&
+        !normalized.contains('taobao')) {
+      return;
+    }
+    if (normalized.contains('video.goofish.com') ||
+        normalized.contains('.mp4')) {
+      return;
+    }
+    out.add(normalized);
+  }
+
+  int _imageResolutionScore(String url) {
+    if (url.contains('_790x')) {
+      return 0;
+    }
+    if (url.contains('_Q90') || url.contains('.webp')) {
+      return 1;
+    }
+    return 2;
+  }
+
+  String _safeDecodePayload(String payload) {
+    try {
+      final decoded = Uri.decodeFull(payload);
+      if (decoded.isNotEmpty) {
+        return decoded;
+      }
+    } catch (_) {}
+    return payload;
+  }
+
+  List<String> _extractGoofishLinksFromRaw(String text) {
+    final normalized = text
+        .replaceAll(r'\/', '/')
+        .replaceAll('\\u002F', '/')
+        .replaceAll('&amp;', '&');
+    final matches = RegExp(
+      "https?:\\/\\/(?:www\\.)?goofish\\.com\\/item\\?[^\\s\"'<>]+",
+      caseSensitive: false,
+    ).allMatches(normalized);
+    return matches
+        .map((m) => m.group(0) ?? '')
+        .where((e) => e.isNotEmpty)
+        .toList();
   }
 
   String? _extractDescriptionZh(dom.Document document, String body) {
@@ -962,7 +1158,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               .join(' ')
               .replaceAll(RegExp(r'\s+'), ' ')
               .trim();
-          if (translated.isNotEmpty) {
+          if (translated.isNotEmpty && !_isMostlyCjk(translated)) {
             return translated;
           }
         }
@@ -991,10 +1187,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (translated == null || translated.isEmpty) {
         return null;
       }
+      if (_isMostlyCjk(translated)) {
+        return null;
+      }
       return translated;
     } catch (_) {
       return null;
     }
+  }
+
+  bool _isMostlyCjk(String text) {
+    if (text.isEmpty) {
+      return false;
+    }
+    final cjkCount = _cjkPattern.allMatches(text).length;
+    return cjkCount / text.length > 0.35;
   }
 
   void _applyParsedPrice() {
@@ -1052,10 +1259,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _deliveryRubCtrl.text = '0';
       _otherRubCtrl.text = '0';
       _manualRateCtrl.text = '12';
+      _manualUsdRateCtrl.text = '90';
+      _cnyRateExtraCtrl.text = '1';
+      _usdRateExtraCtrl.text = '1';
       _insuranceEnabled = false;
       _commissionEnabled = true;
       _shippingEnabled = false;
       _useLiveRate = false;
+      _addMarginToCnyRate = true;
+      _addMarginToUsdRate = true;
+      _customFields = CustomCalcField.defaultPreset();
     });
     _saveState();
   }
@@ -1138,6 +1351,99 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         .replaceFirst(RegExp(r'\.$'), '');
   }
 
+  double _effectiveCnyRate() {
+    final base = _useLiveRate
+        ? (_liveRate ?? _toDouble(_manualRateCtrl.text))
+        : _toDouble(_manualRateCtrl.text);
+    final extra = _addMarginToCnyRate ? _toDouble(_cnyRateExtraCtrl.text) : 0.0;
+    return base + extra;
+  }
+
+  double _effectiveUsdRate() {
+    final base = _useLiveRate
+        ? (_liveUsdRate ?? _toDouble(_manualUsdRateCtrl.text))
+        : _toDouble(_manualUsdRateCtrl.text);
+    final extra = _addMarginToUsdRate ? _toDouble(_usdRateExtraCtrl.text) : 0.0;
+    return base + extra;
+  }
+
+  void _addCustomField() {
+    setState(() {
+      _customFields = <CustomCalcField>[
+        ..._customFields,
+        CustomCalcField(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          name: 'Новое поле',
+          value: '0',
+          currency: CalcCurrency.cny,
+          mode: CalcFieldMode.fixed,
+          enabled: true,
+        ),
+      ];
+    });
+    _saveState();
+  }
+
+  void _removeCustomField(String id) {
+    setState(() {
+      _customFields = _customFields.where((f) => f.id != id).toList();
+    });
+    _saveState();
+  }
+
+  void _updateCustomField(
+    String id, {
+    String? name,
+    String? value,
+    CalcCurrency? currency,
+    CalcFieldMode? mode,
+    bool? enabled,
+  }) {
+    setState(() {
+      _customFields = _customFields.map((field) {
+        if (field.id != id) {
+          return field;
+        }
+        return field.copyWith(
+          name: name,
+          value: value,
+          currency: currency,
+          mode: mode,
+          enabled: enabled,
+        );
+      }).toList();
+    });
+    _saveState();
+  }
+
+  double _customFieldToRub({
+    required CustomCalcField field,
+    required double itemPriceCny,
+    required double cnyRate,
+    required double usdRate,
+  }) {
+    final numeric = _toDouble(field.value);
+    if (numeric <= 0) {
+      return 0;
+    }
+    final itemPriceRub = itemPriceCny * cnyRate;
+    final itemPriceUsd = usdRate > 0 ? itemPriceRub / usdRate : 0.0;
+    final baseByCurrency = switch (field.currency) {
+      CalcCurrency.cny => itemPriceCny,
+      CalcCurrency.usd => itemPriceUsd,
+      CalcCurrency.rub => itemPriceRub,
+    };
+    final rawAmount = field.mode == CalcFieldMode.percent
+        ? baseByCurrency * numeric / 100
+        : numeric;
+
+    return switch (field.currency) {
+      CalcCurrency.cny => rawAmount * cnyRate,
+      CalcCurrency.usd => rawAmount * usdRate,
+      CalcCurrency.rub => rawAmount,
+    };
+  }
+
   OrderResult _calculateOrder() {
     final itemPrice = _toDouble(_itemPriceCnyCtrl.text);
     final insurancePercent = _insuranceEnabled
@@ -1153,11 +1459,35 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final cnySubtotal = itemPrice + insuranceCny + commission + shippingCny;
     final deliveryRub = _toDouble(_deliveryRubCtrl.text);
     final otherRub = _toDouble(_otherRubCtrl.text);
-    final rate = _useLiveRate
-        ? (_liveRate ?? _toDouble(_manualRateCtrl.text))
-        : _toDouble(_manualRateCtrl.text);
-    final convertedRub = cnySubtotal * rate;
-    final totalRub = convertedRub + deliveryRub + otherRub;
+    final cnyRate = _effectiveCnyRate();
+    final usdRate = _effectiveUsdRate();
+
+    final customBreakdown = <CustomChargeResult>[];
+    var customFieldsRub = 0.0;
+    for (final field in _customFields.where((f) => f.enabled)) {
+      final rub = _customFieldToRub(
+        field: field,
+        itemPriceCny: itemPrice,
+        cnyRate: cnyRate,
+        usdRate: usdRate,
+      );
+      if (rub <= 0) {
+        continue;
+      }
+      customFieldsRub += rub;
+      customBreakdown.add(
+        CustomChargeResult(
+          label: field.name.trim().isEmpty ? 'Поле' : field.name.trim(),
+          rubValue: rub,
+          currency: field.currency,
+          mode: field.mode,
+          sourceValue: _toDouble(field.value),
+        ),
+      );
+    }
+
+    final convertedRub = cnySubtotal * cnyRate;
+    final totalRub = convertedRub + customFieldsRub + deliveryRub + otherRub;
 
     return OrderResult(
       itemPriceCny: itemPrice,
@@ -1165,8 +1495,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       commissionCny: commission,
       shippingCny: shippingCny,
       cnySubtotal: cnySubtotal,
-      rate: rate,
+      cnyRate: cnyRate,
+      usdRate: usdRate,
       convertedRub: convertedRub,
+      customFieldsRub: customFieldsRub,
+      customBreakdown: customBreakdown,
       deliveryRub: deliveryRub,
       otherRub: otherRub,
       totalRub: totalRub,
@@ -1191,7 +1524,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Text('Goofish Calc'),
             SizedBox(height: 2),
             Text(
-              'Расчет, парсинг, калькулятор, обновления',
+              'Расчет и парсинг',
               style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
             ),
           ],
@@ -1240,7 +1573,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           NavigationDestination(
             icon: Icon(Icons.calculate_outlined),
             selectedIcon: Icon(Icons.calculate),
-            label: 'Заказ',
+            label: 'Расчет',
           ),
           NavigationDestination(
             icon: Icon(Icons.link_outlined),
@@ -1250,12 +1583,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           NavigationDestination(
             icon: Icon(Icons.pin_outlined),
             selectedIcon: Icon(Icons.pin),
-            label: 'Калькулятор',
+            label: 'Кальк',
           ),
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings),
-            label: 'Настройки',
+            label: 'Еще',
           ),
         ],
       ),
@@ -1295,8 +1628,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     const SizedBox(width: 8),
                     Expanded(
                       child: _StatPill(
-                        label: 'Курс',
-                        value: '${result.rate.toStringAsFixed(4)} ₽/¥',
+                        label: 'Курс CNY',
+                        value: '${result.cnyRate.toStringAsFixed(4)} ₽/¥',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _StatPill(
+                        label: 'Курс USD',
+                        value: '${result.usdRate.toStringAsFixed(4)} ₽/\$',
                       ),
                     ),
                   ],
@@ -1490,6 +1830,58 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        'Кастомные поля',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: _addCustomField,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Добавить'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_customFields.isEmpty)
+                  Text(
+                    'Нет дополнительных полей.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: const Color(0xFF94A3B8),
+                    ),
+                  ),
+                for (final field in _customFields) ...<Widget>[
+                  const SizedBox(height: 8),
+                  _CustomFieldEditor(
+                    key: ValueKey<String>(field.id),
+                    field: field,
+                    onChanged: ({name, value, currency, mode, enabled}) {
+                      _updateCustomField(
+                        field.id,
+                        name: name,
+                        value: value,
+                        currency: currency,
+                        mode: mode,
+                        enabled: enabled,
+                      );
+                    },
+                    onDelete: () => _removeCustomField(field.id),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
                 Text(
                   'Курс и локальные расходы',
                   style: Theme.of(context).textTheme.titleSmall,
@@ -1548,12 +1940,62 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   keyboardType: TextInputType.number,
                   icon: Icons.currency_exchange,
                 ),
+                const SizedBox(height: 8),
+                _InputField(
+                  label: 'Курс USD → RUB',
+                  hint: 'Сколько рублей за 1 доллар',
+                  controller: _manualUsdRateCtrl,
+                  suffix: '₽',
+                  enabled: !_useLiveRate,
+                  keyboardType: TextInputType.number,
+                  icon: Icons.attach_money,
+                ),
+                const SizedBox(height: 10),
+                _SwitchRow(
+                  title: 'Наценка к CNY курсу',
+                  value: _addMarginToCnyRate,
+                  onChanged: (v) {
+                    setState(() => _addMarginToCnyRate = v);
+                    _saveState();
+                  },
+                ),
+                if (_addMarginToCnyRate) ...<Widget>[
+                  const SizedBox(height: 8),
+                  _InputField(
+                    label: 'Добавить к CNY курсу',
+                    hint: 'Например 1.0',
+                    controller: _cnyRateExtraCtrl,
+                    suffix: '₽',
+                    keyboardType: TextInputType.number,
+                    icon: Icons.add_circle_outline,
+                  ),
+                ],
+                const SizedBox(height: 8),
+                _SwitchRow(
+                  title: 'Наценка к USD курсу',
+                  value: _addMarginToUsdRate,
+                  onChanged: (v) {
+                    setState(() => _addMarginToUsdRate = v);
+                    _saveState();
+                  },
+                ),
+                if (_addMarginToUsdRate) ...<Widget>[
+                  const SizedBox(height: 8),
+                  _InputField(
+                    label: 'Добавить к USD курсу',
+                    hint: 'Например 1.0',
+                    controller: _usdRateExtraCtrl,
+                    suffix: '₽',
+                    keyboardType: TextInputType.number,
+                    icon: Icons.add_circle_outline,
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
                     _useLiveRate
-                        ? 'Источник: $_rateInfo. Текущий: ${(_liveRate ?? 0).toStringAsFixed(4)}'
+                        ? 'Источник: $_rateInfo. CNY ${(_liveRate ?? 0).toStringAsFixed(4)} / USD ${(_liveUsdRate ?? 0).toStringAsFixed(4)}'
                         : 'Используется ручной курс.',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: const Color(0xFF94A3B8),
@@ -1562,8 +2004,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 12),
                 _InputField(
-                  label: 'Доставка по РФ',
-                  hint: 'Локальная доставка',
+                  label: 'Доставка до ПВЗ',
+                  hint: 'Локальная доставка, ₽',
                   controller: _deliveryRubCtrl,
                   suffix: '₽',
                   keyboardType: TextInputType.number,
@@ -1602,9 +2044,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   '${_formatNumber(result.shippingCny)} ¥',
                 ),
                 _line('Сумма в CNY', '${_formatNumber(result.cnySubtotal)} ¥'),
-                _line('Перевод в RUB', _rubFmt.format(result.convertedRub)),
+                _line('Курс CNY', '${result.cnyRate.toStringAsFixed(4)} ₽/¥'),
+                _line('Курс USD', '${result.usdRate.toStringAsFixed(4)} ₽/\$'),
+                _line('Перевод CNY в RUB', _rubFmt.format(result.convertedRub)),
+                _line('Кастомные поля', _rubFmt.format(result.customFieldsRub)),
                 _line('Доставка по РФ', _rubFmt.format(result.deliveryRub)),
                 _line('Прочее', _rubFmt.format(result.otherRub)),
+                for (final field in result.customBreakdown)
+                  _line(
+                    field.label,
+                    '${_rubFmt.format(field.rubValue)} (${field.mode.label} ${_formatNumber(field.sourceValue)} ${field.currency.symbol})',
+                  ),
               ],
             ),
           ),
@@ -2224,6 +2674,252 @@ class _SwitchRow extends StatelessWidget {
   }
 }
 
+class _CustomFieldEditor extends StatelessWidget {
+  const _CustomFieldEditor({
+    super.key,
+    required this.field,
+    required this.onChanged,
+    required this.onDelete,
+  });
+
+  final CustomCalcField field;
+  final void Function({
+    String? name,
+    String? value,
+    CalcCurrency? currency,
+    CalcFieldMode? mode,
+    bool? enabled,
+  })
+  onChanged;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF1F2937)),
+      ),
+      child: Column(
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: TextFormField(
+                  initialValue: field.name,
+                  decoration: const InputDecoration(
+                    labelText: 'Название поля',
+                    isDense: true,
+                  ),
+                  onChanged: (v) => onChanged(name: v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Switch(
+                value: field.enabled,
+                onChanged: (v) => onChanged(enabled: v),
+              ),
+              IconButton(
+                tooltip: 'Удалить поле',
+                onPressed: onDelete,
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: DropdownButtonFormField<CalcCurrency>(
+                  initialValue: field.currency,
+                  decoration: const InputDecoration(
+                    labelText: 'Валюта',
+                    isDense: true,
+                  ),
+                  items: CalcCurrency.values
+                      .map(
+                        (e) => DropdownMenuItem<CalcCurrency>(
+                          value: e,
+                          child: Text(e.label),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      onChanged(currency: v);
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: DropdownButtonFormField<CalcFieldMode>(
+                  initialValue: field.mode,
+                  decoration: const InputDecoration(
+                    labelText: 'Тип',
+                    isDense: true,
+                  ),
+                  items: CalcFieldMode.values
+                      .map(
+                        (e) => DropdownMenuItem<CalcFieldMode>(
+                          value: e,
+                          child: Text(e.label),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      onChanged(mode: v);
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextFormField(
+                  initialValue: field.value,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: field.mode == CalcFieldMode.percent
+                        ? 'Процент'
+                        : 'Значение',
+                    suffixText: field.mode == CalcFieldMode.percent
+                        ? '%'
+                        : field.currency.symbol,
+                    isDense: true,
+                  ),
+                  onChanged: (v) => onChanged(value: v),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+enum CalcCurrency {
+  cny('Юань (CNY)', '¥'),
+  usd('Доллар (USD)', '\$'),
+  rub('Рубль (RUB)', '₽');
+
+  const CalcCurrency(this.label, this.symbol);
+  final String label;
+  final String symbol;
+
+  static CalcCurrency fromValue(String raw) {
+    return CalcCurrency.values.firstWhere(
+      (e) => e.name == raw,
+      orElse: () => CalcCurrency.cny,
+    );
+  }
+}
+
+enum CalcFieldMode {
+  fixed('Фикс'),
+  percent('% от товара');
+
+  const CalcFieldMode(this.label);
+  final String label;
+
+  static CalcFieldMode fromValue(String raw) {
+    return CalcFieldMode.values.firstWhere(
+      (e) => e.name == raw,
+      orElse: () => CalcFieldMode.fixed,
+    );
+  }
+}
+
+class CustomCalcField {
+  const CustomCalcField({
+    required this.id,
+    required this.name,
+    required this.value,
+    required this.currency,
+    required this.mode,
+    required this.enabled,
+  });
+
+  final String id;
+  final String name;
+  final String value;
+  final CalcCurrency currency;
+  final CalcFieldMode mode;
+  final bool enabled;
+
+  CustomCalcField copyWith({
+    String? id,
+    String? name,
+    String? value,
+    CalcCurrency? currency,
+    CalcFieldMode? mode,
+    bool? enabled,
+  }) {
+    return CustomCalcField(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      value: value ?? this.value,
+      currency: currency ?? this.currency,
+      mode: mode ?? this.mode,
+      enabled: enabled ?? this.enabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'name': name,
+    'value': value,
+    'currency': currency.name,
+    'mode': mode.name,
+    'enabled': enabled,
+  };
+
+  factory CustomCalcField.fromJson(Map<String, dynamic> json) {
+    return CustomCalcField(
+      id:
+          (json['id'] as String?) ??
+          DateTime.now().millisecondsSinceEpoch.toString(),
+      name: (json['name'] as String?) ?? 'Поле',
+      value: (json['value'] as String?) ?? '0',
+      currency: CalcCurrency.fromValue((json['currency'] as String?) ?? 'cny'),
+      mode: CalcFieldMode.fromValue((json['mode'] as String?) ?? 'fixed'),
+      enabled: (json['enabled'] as bool?) ?? true,
+    );
+  }
+
+  static List<CustomCalcField> defaultPreset() {
+    return const <CustomCalcField>[
+      CustomCalcField(
+        id: 'customs_over_100',
+        name: 'Растаможка > \$100',
+        value: '0',
+        currency: CalcCurrency.usd,
+        mode: CalcFieldMode.percent,
+        enabled: false,
+      ),
+    ];
+  }
+}
+
+class CustomChargeResult {
+  const CustomChargeResult({
+    required this.label,
+    required this.rubValue,
+    required this.currency,
+    required this.mode,
+    required this.sourceValue,
+  });
+
+  final String label;
+  final double rubValue;
+  final CalcCurrency currency;
+  final CalcFieldMode mode;
+  final double sourceValue;
+}
+
 class ParsedItem {
   const ParsedItem({
     required this.title,
@@ -2332,8 +3028,11 @@ class OrderResult {
     required this.commissionCny,
     required this.shippingCny,
     required this.cnySubtotal,
-    required this.rate,
+    required this.cnyRate,
+    required this.usdRate,
     required this.convertedRub,
+    required this.customFieldsRub,
+    required this.customBreakdown,
     required this.deliveryRub,
     required this.otherRub,
     required this.totalRub,
@@ -2344,8 +3043,11 @@ class OrderResult {
   final double commissionCny;
   final double shippingCny;
   final double cnySubtotal;
-  final double rate;
+  final double cnyRate;
+  final double usdRate;
   final double convertedRub;
+  final double customFieldsRub;
+  final List<CustomChargeResult> customBreakdown;
   final double deliveryRub;
   final double otherRub;
   final double totalRub;
